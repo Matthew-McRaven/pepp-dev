@@ -1,28 +1,21 @@
-# Simple workflow for deploying static content to GitHub Pages
-name: Deploy static content to Pages
+name: Deploy test site
 
 on:
-  # Allows you to run this workflow manually from the Actions tab
+  # Pepp's CI and branch deletes dispatch this workflow.
   workflow_dispatch:
-    inputs:
-      workflowID:
-        description: 'Workflow ID containing WASM assets to deploy'     
-        required: true
 
-# Sets permissions of the GITHUB_TOKEN to allow deployment to GitHub Pages
 permissions:
+  actions: read
   contents: read
   pages: write
   id-token: write
 
-# Allow only one concurrent deployment, skipping runs queued between the run in-progress and latest queued.
-# However, do NOT cancel in-progress runs as we want to allow these production deployments to complete.
+# Each run rebuilds from every live branch, so a superseded run has nothing left to contribute.
 concurrency:
   group: "pages"
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
-  # Single deploy job since we're just deploying
   deploy:
     environment:
       name: github-pages
@@ -33,15 +26,25 @@ jobs:
         uses: actions/checkout@v4
       - name: Setup Pages
         uses: actions/configure-pages@v5
-      - name: Download WASM artifacts
-        run: gh -R Matthew-McRaven/pepp run download ${{ inputs.workflowID }} -p wasm-artifacts
+      # Artifacts outlive their attempt. If artifact already exists, do not upload it again.
+      # Otherwise deploy step will error because multiple assets share the same name
+      - name: Check for a github-pages artifact from an earlier attempt
+        id: existing
+        run: |
+          count=$(gh api "repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/artifacts?name=github-pages" -q .total_count)
+          echo "found=$([ "$count" -gt 0 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Assemble the newest build of each live branch
+        if: steps.existing.outputs.found == 'false'
+        run: python3 scripts/assemble-test-pages.py site
         env:
           GH_TOKEN: ${{ secrets.DEPLOY_PAT }}
       - name: Upload artifact
+        if: steps.existing.outputs.found == 'false'
         uses: actions/upload-pages-artifact@v3
         with:
-          # Upload entire repository
-          path: 'wasm-artifacts'
+          path: site
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
